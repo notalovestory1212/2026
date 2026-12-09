@@ -361,6 +361,8 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
     <img id="shareSheetImg" alt="LOVE-ti result">
     <div class="sheet-actions">
       <button class="btn" id="sheetOpenBrowser" onclick="openInBrowser()" data-html="shareSheetOpenBrowser"></button>
+      <button class="btn ghost" id="sheetCopyImage" style="display:none" onclick="copyImageForStory()" data-html="shareSheetCopyImage"></button>
+      <button class="btn ghost" id="sheetOpenStory" style="display:none" onclick="openIGStory()" data-html="shareSheetOpenStory"></button>
       <a class="btn ghost" id="sheetDownload" href="#" download="LOVE-ti.png" data-html="shareSheetDownload"></a>
       <button class="btn ghost" onclick="copyFromSheet()" data-html="shareSheetCopy"></button>
     </div>
@@ -442,7 +444,23 @@ let phase = 'main';
 
 function freshScores(){ return {D:0,L:0,P:0,C:0,R:0,S:0,F:0}; }
 
-/* 從網址還原結果：?result=DPR&lang=zh-Hant （在瀏覽器開啟時不用重測）
+// 把真實分數收進網址，還原時才能保留原本的百分比（不要用假的 3/0）
+const SCORE_KEYS = ['D','L','P','C','R','S','F'];
+function encodeScores(){
+  return SCORE_KEYS.map(k=>(scores[k]||0).toString(36)).join('');
+}
+function decodeScores(str){
+  if(!str || str.length < SCORE_KEYS.length) return null;
+  const out = {};
+  SCORE_KEYS.forEach((k,i)=>{
+    const v = parseInt(str[i],36);
+    if(!Number.isFinite(v)) throw new Error('bad score');
+    out[k]=v;
+  });
+  return out;
+}
+
+/* 從網址還原結果：?result=DPR&lang=zh-Hant&sc=... （在瀏覽器開啟時不用重測）
    必須放在 scores / freshScores 定義之後，否則會因為 TDZ 靜默失敗。 */
 (function restoreResultFromURL(){
   try{
@@ -456,15 +474,20 @@ function freshScores(){ return {D:0,L:0,P:0,C:0,R:0,S:0,F:0}; }
       localStorage.setItem('loveti-lang', LANG);
       buildLangSwitch(); fillTexts();
     }
-    const egg = /-F$/.test(code);
-    const base = egg ? code.replace(/-F$/,'') : code;
-    // 用假分數讓滑桿顯示該類型應有的偏向
-    // computeResult: base[0]∈{D,L}, base[1]∈{P,C}, base[2]∈{R,S}
-    scores = freshScores();
-    [['D','L',base[0]],['P','C',base[1]],['R','S',base[2]]].forEach(([a,b,win])=>{
-      scores[win]=3; scores[win===a?b:a]=0;
-    });
-    if(egg) scores.F = 4;
+    const sc = p.get('sc');
+    if(sc){
+      // 網址有帶真實分數 → 直接用它，百分比不會改變
+      scores = decodeScores(sc) || freshScores();
+    }else{
+      // 舊連結／手動連結沒有分數 → 退回用類型產生偏向分數
+      const egg = /-F$/.test(code);
+      const base = egg ? code.replace(/-F$/,'') : code;
+      scores = freshScores();
+      [['D','L',base[0]],['P','C',base[1]],['R','S',base[2]]].forEach(([a,b,win])=>{
+        scores[win]=3; scores[win===a?b:a]=0;
+      });
+      if(egg) scores.F = 4;
+    }
     renderResult(code);
   }catch(e){}
 })();
@@ -698,11 +721,12 @@ function toast(msg){
   el.textContent=msg; el.classList.add('show');
   clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'),2400);
 }
-// 分享時一律給乾淨網址，不要把自己這次結果的 ?result=&lang= 帶出去
+// 分享時一律給乾淨網址，不要把自己這次結果的 ?result=&lang=&sc= 帶出去
 function shareBaseUrl(){
   const u = new URL(location.href);
   u.searchParams.delete('result');
   u.searchParams.delete('lang');
+  u.searchParams.delete('sc');
   return u.toString();
 }
 function shareCaption(code){
@@ -813,22 +837,30 @@ async function downloadImage(){
   }catch(e){ toast('圖片生成失敗，請改用複製文字分享'); }
 }
 /* 內嵌瀏覽器（IG / Facebook / LINE 等）會封鎖程式化下載與檔案分享，
-   改顯示「長按圖片儲存」的分享面板 — 長按 <img> 在 IG 內建瀏覽器仍可存檔。 */
+   改顯示分享面板；IG 內建瀏覽器不顯示「下載圖片」，改為複製圖片 / 開啟 IG Story。 */
 function isInAppBrowser(){
   return /Instagram|FBAN|FBAV|FB_IAB|Line\/|LINE\/|MicroMessenger|Twitter for iPhone|Twitter for Android/i.test(navigator.userAgent||'');
 }
 let _sheetBlobUrl = '';
-function openShareSheet(dataUrl, text, blobUrl){
+let _sheetBlob = null;
+function openShareSheet(dataUrl, text, blobUrl, blob){
   const img=document.getElementById('shareSheetImg');
   const ta=document.getElementById('shareSheetText');
   const dl=document.getElementById('sheetDownload');
-  // 優先使用 blob: URL — 在 IG / iOS 內建瀏覽器長按比較容易出現「儲存影像」
+  const ci=document.getElementById('sheetCopyImage');
+  const os=document.getElementById('sheetOpenStory');
+  // 優先使用 blob: URL — 系統瀏覽器長按/store 成功率較高
   if(_sheetBlobUrl){ URL.revokeObjectURL(_sheetBlobUrl); _sheetBlobUrl=''; }
   const src = blobUrl || dataUrl;
   if(blobUrl) _sheetBlobUrl = blobUrl;
+  _sheetBlob = blob || null;
   if(img) img.src=src;
   if(dl){ dl.href=src; dl.setAttribute('download','LOVE-ti.png'); }
   if(ta) ta.value=text||'';
+  const ig = isInAppBrowser();
+  if(dl) dl.style.display = ig ? 'none' : '';
+  if(ci) ci.style.display = ig ? '' : 'none';
+  if(os) os.style.display = ig ? '' : 'none';
   fillTexts(document.getElementById('shareSheet'));
   document.getElementById('shareBackdrop').classList.add('open');
   document.body.style.overflow='hidden';
@@ -837,13 +869,35 @@ function closeShareSheet(){
   document.getElementById('shareBackdrop').classList.remove('open');
   document.body.style.overflow='';
 }
+// 努力做到 IG Story：先把 PNG 放進剪貼簿，讓用户在 Story 裡貼上
+async function copyImageForStory(){
+  try{
+    if(!_sheetBlob) throw new Error('no blob');
+    if(!navigator.clipboard || !window.ClipboardItem) throw new Error('unsupported');
+    await navigator.clipboard.write([new ClipboardItem({'image/png':_sheetBlob})]);
+    toast(UI.toastImageCopied || '圖片已複製，開啟 IG Story 貼上即可 ♥');
+  }catch(e){
+    toast(UI.toastImageCopyFail || '此瀏覽器不支援複製圖片，請改用截圖 ♥');
+  }
+}
+// 嘗試直接開啟 IG Story 相機；IG 沒有公開網頁 API 可以自動貼圖/發佈
+function openIGStory(){
+  toast(UI.toastOpenStory || '已嘗試開啟 IG Story，若沒反應請到 IG 首頁點 + ♥');
+  try{
+    const a=document.createElement('a');
+    a.href='instagram://story-camera'; a.style.display='none';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(()=>{ try{ location.href='https://www.instagram.com/'; }catch(e){} }, 1400);
+  }catch(e){}
+}
 /* 在 IG 內建瀏覽器：用 intent / x-safari 把同一頁丟給系統瀏覽器，
    系統瀏覽器才能長按存圖或下載。失敗時退回Copy網址讓用戶自行貼到瀏覽器。 */
 function openInBrowser(){
-  // 把結果代號與語言放進網址，讓系統瀏覽器直接還原結果頁（不用重測）
+  // 把結果代號、語言與真實分數放進網址，讓系統瀏覽器直接還原結果頁（連 percentage 都不變）
   const u = new URL(shareBaseUrl());
   u.searchParams.set('result', currentCode);
   u.searchParams.set('lang', LANG);
+  u.searchParams.set('sc', encodeScores());
   const url = u.toString();
   const ua = navigator.userAgent || '';
   const android = /Android/i.test(ua);
@@ -884,7 +938,7 @@ async function shareImage(){
     const blob=await canvasBlob(canvas);
     const blobUrl=blob ? URL.createObjectURL(blob) : '';
     // 內嵌瀏覽器：直接用分享面板，跳過被封鎖的下載 / navigator.share
-    if(isInAppBrowser()){ openShareSheet(dataUrl,caption,blobUrl); return; }
+    if(isInAppBrowser()){ openShareSheet(dataUrl,caption,blobUrl,blob); return; }
     // 一般瀏覽器：先試原生分享（含圖片）
     if(navigator.share && navigator.canShare && blob){
       try{
@@ -894,7 +948,7 @@ async function shareImage(){
       }catch(e){ if(e.name==='AbortError') return; }
     }
     // 其他情況：分享面板（長按／右鍵存圖 + 複製文字），比靜默下載更可靠
-    openShareSheet(dataUrl,caption,blobUrl);
+    openShareSheet(dataUrl,caption,blobUrl,blob);
   }catch(e){
     toast('圖片生成失敗，請改用複製文字分享');
     shareResult();
