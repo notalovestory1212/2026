@@ -360,7 +360,8 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
     <p data-text="shareSheetHint"></p>
     <img id="shareSheetImg" alt="LOVE-ti result">
     <div class="sheet-actions">
-      <a class="btn" id="sheetDownload" href="#" download="LOVE-ti.png" data-html="shareSheetDownload"></a>
+      <button class="btn" id="sheetOpenBrowser" onclick="openInBrowser()" data-html="shareSheetOpenBrowser"></button>
+      <a class="btn ghost" id="sheetDownload" href="#" download="LOVE-ti.png" data-html="shareSheetDownload"></a>
       <button class="btn ghost" onclick="copyFromSheet()" data-html="shareSheetCopy"></button>
     </div>
     <textarea id="shareSheetText" readonly onclick="this.select()"></textarea>
@@ -440,6 +441,33 @@ let bonusPos = 0;
 let phase = 'main';
 
 function freshScores(){ return {D:0,L:0,P:0,C:0,R:0,S:0,F:0}; }
+
+/* 從網址還原結果：?result=DPR&lang=zh-Hant （在瀏覽器開啟時不用重測）
+   必須放在 scores / freshScores 定義之後，否則會因為 TDZ 靜默失敗。 */
+(function restoreResultFromURL(){
+  try{
+    const p = new URLSearchParams(location.search);
+    const code = p.get('result'), lang = p.get('lang');
+    if(!code || !TYPES[code]) return;
+    if(lang && C.langs[lang] && lang!==LANG){
+      LANG=lang; DATA=C.langs[lang];
+      QUESTIONS=DATA.questions; BONUS=DATA.bonus; TYPES=DATA.types; UI=DATA.ui; TRAIT=DATA.TRAIT;
+      document.documentElement.lang = LANG==='zh-Hans' ? 'zh-CN' : (LANG==='en' ? 'en' : 'zh-Hant');
+      localStorage.setItem('loveti-lang', LANG);
+      buildLangSwitch(); fillTexts();
+    }
+    const egg = /-F$/.test(code);
+    const base = egg ? code.replace(/-F$/,'') : code;
+    // 用假分數讓滑桿顯示該類型應有的偏向
+    // computeResult: base[0]∈{D,L}, base[1]∈{P,C}, base[2]∈{R,S}
+    scores = freshScores();
+    [['D','L',base[0]],['P','C',base[1]],['R','S',base[2]]].forEach(([a,b,win])=>{
+      scores[win]=3; scores[win===a?b:a]=0;
+    });
+    if(egg) scores.F = 4;
+    renderResult(code);
+  }catch(e){}
+})();
 
 function tally(){
   scores = freshScores();
@@ -670,6 +698,13 @@ function toast(msg){
   el.textContent=msg; el.classList.add('show');
   clearTimeout(el._t); el._t=setTimeout(()=>el.classList.remove('show'),2400);
 }
+// 分享時一律給乾淨網址，不要把自己這次結果的 ?result=&lang= 帶出去
+function shareBaseUrl(){
+  const u = new URL(location.href);
+  u.searchParams.delete('result');
+  u.searchParams.delete('lang');
+  return u.toString();
+}
 function shareCaption(code){
   const t=TYPES[code];
   return UI.shareCaption
@@ -684,7 +719,7 @@ function shareCaption(code){
     .replace('{exhibitionDate}',UI.exhibitionDate)
     .replace('{exhibitionVenue}',UI.exhibitionVenue)
     .replace('{exhibitionLink}',UI.exhibitionLink)
-    .replace('{url}',location.href);
+    .replace('{url}',shareBaseUrl());
 }
 function copyText(text){
   if(navigator.clipboard?.writeText) return navigator.clipboard.writeText(text);
@@ -801,6 +836,34 @@ function openShareSheet(dataUrl, text, blobUrl){
 function closeShareSheet(){
   document.getElementById('shareBackdrop').classList.remove('open');
   document.body.style.overflow='';
+}
+/* 在 IG 內建瀏覽器：用 intent / x-safari 把同一頁丟給系統瀏覽器，
+   系統瀏覽器才能長按存圖或下載。失敗時退回Copy網址讓用戶自行貼到瀏覽器。 */
+function openInBrowser(){
+  // 把結果代號與語言放進網址，讓系統瀏覽器直接還原結果頁（不用重測）
+  const u = new URL(shareBaseUrl());
+  u.searchParams.set('result', currentCode);
+  u.searchParams.set('lang', LANG);
+  const url = u.toString();
+  const ua = navigator.userAgent || '';
+  const android = /Android/i.test(ua);
+  const ios = /iPhone|iPad|iPod/i.test(ua);
+  try{
+    if(android){
+      // Android Chrome Custom Tab → 用 intent scheme 喚起 Chrome
+      const target = 'intent://' + url.replace(/^https?:\/\//,'') + '#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=' + encodeURIComponent(url) + ';end;';
+      const a=document.createElement('a'); a.href=target; a.style.display='none';
+      document.body.appendChild(a); a.click(); a.remove();
+    }else if(ios){
+      location.href = 'x-safari-' + url;
+    }else{
+      window.open(url,'_blank','noopener');
+    }
+    toast('已嘗試開啟系統瀏覽器，若沒反應請複製網址到瀏覽器開啟 ♥');
+    copyText(url).catch(()=>{});
+  }catch(e){
+    copyText(url).then(()=>toast('已複製網址，請貼到瀏覽器開啟 ♥')).catch(()=>toast('請手動複製網址到瀏覽器開啟'));
+  }
 }
 async function copyFromSheet(){
   const ta=document.getElementById('shareSheetText');
