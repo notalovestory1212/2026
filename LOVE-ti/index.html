@@ -361,8 +361,6 @@ body::before{content:"";position:fixed;inset:0;z-index:0;pointer-events:none;
     <img id="shareSheetImg" alt="LOVE-ti result">
     <div class="sheet-actions">
       <button class="btn" id="sheetOpenBrowser" onclick="openInBrowser()" data-html="shareSheetOpenBrowser"></button>
-      <button class="btn ghost" id="sheetCopyImage" style="display:none" onclick="copyImageForStory()" data-html="shareSheetCopyImage"></button>
-      <button class="btn ghost" id="sheetOpenStory" style="display:none" onclick="openIGStory()" data-html="shareSheetOpenStory"></button>
       <a class="btn ghost" id="sheetDownload" href="#" download="LOVE-ti.png" data-html="shareSheetDownload"></a>
       <button class="btn ghost" onclick="copyFromSheet()" data-html="shareSheetCopy"></button>
     </div>
@@ -837,30 +835,24 @@ async function downloadImage(){
   }catch(e){ toast('圖片生成失敗，請改用複製文字分享'); }
 }
 /* 內嵌瀏覽器（IG / Facebook / LINE 等）會封鎖程式化下載與檔案分享，
-   改顯示分享面板；IG 內建瀏覽器不顯示「下載圖片」，改為複製圖片 / 開啟 IG Story。 */
+   改顯示分享面板；IG 內建瀏覽器連「下載圖片」也無效，直接隱藏。 */
 function isInAppBrowser(){
   return /Instagram|FBAN|FBAV|FB_IAB|Line\/|LINE\/|MicroMessenger|Twitter for iPhone|Twitter for Android/i.test(navigator.userAgent||'');
 }
 let _sheetBlobUrl = '';
-let _sheetBlob = null;
-function openShareSheet(dataUrl, text, blobUrl, blob){
+function openShareSheet(dataUrl, text, blobUrl){
   const img=document.getElementById('shareSheetImg');
   const ta=document.getElementById('shareSheetText');
   const dl=document.getElementById('sheetDownload');
-  const ci=document.getElementById('sheetCopyImage');
-  const os=document.getElementById('sheetOpenStory');
   // 優先使用 blob: URL — 系統瀏覽器長按/store 成功率較高
   if(_sheetBlobUrl){ URL.revokeObjectURL(_sheetBlobUrl); _sheetBlobUrl=''; }
   const src = blobUrl || dataUrl;
   if(blobUrl) _sheetBlobUrl = blobUrl;
-  _sheetBlob = blob || null;
   if(img) img.src=src;
   if(dl){ dl.href=src; dl.setAttribute('download','LOVE-ti.png'); }
   if(ta) ta.value=text||'';
-  const ig = isInAppBrowser();
-  if(dl) dl.style.display = ig ? 'none' : '';
-  if(ci) ci.style.display = ig ? '' : 'none';
-  if(os) os.style.display = ig ? '' : 'none';
+  // IG 內建瀏覽器下載按鈕無效，直接隱藏
+  if(dl) dl.style.display = isInAppBrowser() ? 'none' : '';
   fillTexts(document.getElementById('shareSheet'));
   document.getElementById('shareBackdrop').classList.add('open');
   document.body.style.overflow='hidden';
@@ -868,27 +860,6 @@ function openShareSheet(dataUrl, text, blobUrl, blob){
 function closeShareSheet(){
   document.getElementById('shareBackdrop').classList.remove('open');
   document.body.style.overflow='';
-}
-// 努力做到 IG Story：先把 PNG 放進剪貼簿，讓用户在 Story 裡貼上
-async function copyImageForStory(){
-  try{
-    if(!_sheetBlob) throw new Error('no blob');
-    if(!navigator.clipboard || !window.ClipboardItem) throw new Error('unsupported');
-    await navigator.clipboard.write([new ClipboardItem({'image/png':_sheetBlob})]);
-    toast(UI.toastImageCopied || '圖片已複製，開啟 IG Story 貼上即可 ♥');
-  }catch(e){
-    toast(UI.toastImageCopyFail || '此瀏覽器不支援複製圖片，請改用截圖 ♥');
-  }
-}
-// 嘗試直接開啟 IG Story 相機；IG 沒有公開網頁 API 可以自動貼圖/發佈
-function openIGStory(){
-  toast(UI.toastOpenStory || '已嘗試開啟 IG Story，若沒反應請到 IG 首頁點 + ♥');
-  try{
-    const a=document.createElement('a');
-    a.href='instagram://story-camera'; a.style.display='none';
-    document.body.appendChild(a); a.click(); a.remove();
-    setTimeout(()=>{ try{ location.href='https://www.instagram.com/'; }catch(e){} }, 1400);
-  }catch(e){}
 }
 /* 在 IG 內建瀏覽器：用 intent / x-safari 把同一頁丟給系統瀏覽器，
    系統瀏覽器才能長按存圖或下載。失敗時退回Copy網址讓用戶自行貼到瀏覽器。 */
@@ -938,7 +909,7 @@ async function shareImage(){
     const blob=await canvasBlob(canvas);
     const blobUrl=blob ? URL.createObjectURL(blob) : '';
     // 內嵌瀏覽器：直接用分享面板，跳過被封鎖的下載 / navigator.share
-    if(isInAppBrowser()){ openShareSheet(dataUrl,caption,blobUrl,blob); return; }
+    if(isInAppBrowser()){ openShareSheet(dataUrl,caption,blobUrl); return; }
     // 一般瀏覽器：先試原生分享（含圖片）
     if(navigator.share && navigator.canShare && blob){
       try{
@@ -948,7 +919,7 @@ async function shareImage(){
       }catch(e){ if(e.name==='AbortError') return; }
     }
     // 其他情況：分享面板（長按／右鍵存圖 + 複製文字），比靜默下載更可靠
-    openShareSheet(dataUrl,caption,blobUrl,blob);
+    openShareSheet(dataUrl,caption,blobUrl);
   }catch(e){
     toast('圖片生成失敗，請改用複製文字分享');
     shareResult();
